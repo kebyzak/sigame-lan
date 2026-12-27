@@ -31,6 +31,8 @@ export class Game {
   private locks = new Map<string, number>();
   /** Number of connected sockets per player id. */
   readonly online = new Map<string, number>();
+  /** Round media download progress reported by each player. */
+  private preloaded = new Map<string, { key: string; done: number; total: number }>();
   /** Pending automatic activation (or media-start fallback) for the current question. */
   private autoTimer: NodeJS.Timeout | null = null;
   /** No-answer countdown and the automatic return to the board that follows it. */
@@ -118,6 +120,21 @@ export class Game {
     if (q && q.stage === 'stakes') q.participants.push(p.id);
     this.changed();
     return p;
+  }
+
+  setPreload(playerId: string, key: unknown, done: unknown, total: unknown) {
+    if (!this.player(playerId) || typeof key !== 'string' || key.length > 100) throw new GameError('Некорректные данные');
+    const t = int(total);
+    const d = int(done);
+    if (t < 0 || t > 100000 || d < 0 || d > t) throw new GameError('Некорректные данные');
+    const prev = this.preloaded.get(playerId);
+    if (prev && prev.key === key && prev.done === d && prev.total === t) return;
+    this.preloaded.set(playerId, { key, done: d, total: t });
+    this.changed();
+  }
+
+  private preloadKey(): string | null {
+    return this.pkg && this.state.phase !== 'gameOver' ? `${this.pkg.id}:${this.state.roundIndex}` : null;
   }
 
   setOnline(playerId: string, delta: number) {
@@ -842,6 +859,14 @@ export class Game {
       };
     }
 
+    const preloadKey = this.preloadKey();
+    let preload: GameView['preload'] = null;
+    if (preloadKey && round) {
+      const items = round.themes.flatMap((t) => t.questions.flatMap((pq) => [...pq.question, ...(pq.options ?? []).flatMap((o) => o.content)]));
+      const urls = items.filter((it) => it.mediaId && !it.missing).map((it) => `/media/${pkg!.id}/${it.mediaId}`);
+      preload = { key: preloadKey, urls: [...new Set(urls)] };
+    }
+
     let question: QuestionViewData | null = null;
     const q = s.question;
     if (q && pkg) {
@@ -933,7 +958,11 @@ export class Game {
       paused: s.paused,
       roundIndex: s.roundIndex,
       board,
-      players: s.players.map((p) => ({ id: p.id, name: p.name, score: p.score, online: this.online.has(p.id) })),
+      players: s.players.map((p) => {
+        const pre = this.preloaded.get(p.id);
+        const progress = isHost && pre && pre.key === preloadKey ? { done: pre.done, total: pre.total } : undefined;
+        return { id: p.id, name: p.name, score: p.score, online: this.online.has(p.id), preload: progress };
+      }),
       chooserId: s.chooserId,
       question,
       final:
@@ -942,6 +971,7 @@ export class Game {
           : null,
       lastEvent: s.lastEvent,
       lastAnswer: s.phase === 'board' ? s.lastAnswer : null,
+      preload,
       settings: isHost ? s.settings : undefined,
     };
   }

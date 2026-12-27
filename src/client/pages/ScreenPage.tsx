@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { usePreload } from '../preload';
 import { emitAck, useGameSocket } from '../socket';
 import { Board, ConnectionBadge, GameOver, JoinQr, PauseOverlay, QuestionTimer, RoundIntro, ScoreStrip, cx, playerName, roundTitle } from '../components/common';
 import { QuestionDisplay } from '../components/QuestionDisplay';
@@ -9,6 +10,7 @@ export function ScreenPage() {
   const { view, connected } = useGameSocket((s) => {
     emitAck(s, 'screen:join');
   });
+  usePreload(view, connected);
 
   if (!view) return <div className="flex h-[100dvh] items-center justify-center text-2xl text-slate-400">Подключение…</div>;
   const q = view.question;

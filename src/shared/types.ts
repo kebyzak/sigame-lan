@@ -113,6 +113,8 @@ export interface PlayerView {
   name: string;
   score: number;
   online: boolean;
+  /** Host only: how much of the current round's media this player has downloaded. */
+  preload?: { done: number; total: number };
 }
 
 export interface BuzzEntry {
@@ -189,6 +191,8 @@ export interface GameView {
   final: { stage: 'themes'; themes: { name: string; removed: boolean }[] } | null;
   lastEvent: GameEvent | null;
   lastAnswer: { themeName: string; price: number; text: string } | null;
+  /** Question media of the current round (never answer media), for downloading ahead. `key` identifies the round. */
+  preload: { key: string; urls: string[] } | null;
   /** Host only. */
   settings?: { autoBuzzer: boolean; timeoutSec: number };
 }

@@ -15,6 +15,7 @@ import {
   roundTitle,
 } from '../components/common';
 import { QuestionDisplay } from '../components/QuestionDisplay';
+import { usePreload } from '../preload';
 import { emitAck, useGameSocket } from '../socket';
 import { activationBeep, timeoutSound, unlockAudio } from '../sound';
 
@@ -44,7 +45,8 @@ export function PlayerPage() {
   const [joined, setJoined] = useState(false);
   const [hasToken, setHasToken] = useState(!!store.get(TOKEN_KEY));
   const [notice, setNotice] = useState('');
-  const [sound, setSound] = useState(store.get(SOUND_KEY) === '1');
+  // Over HTTPS (internet play) nobody shares the host's speakers, so sound starts on.
+  const [sound, setSound] = useState((store.get(SOUND_KEY) ?? (location.protocol === 'https:' ? '1' : '0')) === '1');
 
   const { view, setView, connected, socket } = useGameSocket(async (s: Socket) => {
     s.off('kicked').on('kicked', () => {
@@ -76,6 +78,8 @@ export function PlayerPage() {
     setNotice('');
     return null;
   };
+
+  usePreload(view, connected, (key, done, total) => socket.current?.emit('player:preload', { key, done, total }));
 
   const leave = async () => {
     if (!confirm('Выйти из игры? Ваши очки останутся у ведущего, но войти под этим именем снова не получится.')) return;

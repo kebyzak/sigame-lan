@@ -15,7 +15,9 @@ import { Store } from './store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = Number(process.env.PORT ?? 3000);
-const BIND = process.env.HOST ?? '0.0.0.0';
+// Set when the server runs behind a reverse proxy on the internet, e.g. https://game.example.com
+const PUBLIC_URL = process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL) : null;
+const BIND = process.env.HOST ?? (PUBLIC_URL ? '127.0.0.1' : '0.0.0.0');
 const MB = 1024 * 1024;
 const FALSE_START_MS = Number(process.env.FALSE_START_MS ?? 1000);
 const TIMER_SCALE = Number(process.env.TIMER_SCALE ?? 1);
@@ -84,9 +86,10 @@ const isHostToken = (t: unknown) =>
 let lanInfoCache: { at: number; info: LanInfo } | null = null;
 async function lanInfo(): Promise<LanInfo> {
   if (lanInfoCache && Date.now() - lanInfoCache.at < 15000) return lanInfoCache.info;
+  const found = PUBLIC_URL ? [{ address: PUBLIC_URL.host, iface: 'internet' }] : lanAddresses();
   const addresses = await Promise.all(
-    lanAddresses().map(async (a) => {
-      const url = `http://${a.address}:${PORT}/`;
+    found.map(async (a) => {
+      const url = PUBLIC_URL ? PUBLIC_URL.href : `http://${a.address}:${PORT}/`;
       const qrSvg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
       return { ...a, url, qrSvg };
     }),
@@ -101,8 +104,9 @@ app.get('/api/info', async (_req, res) => {
 });
 
 // The moderator token is handed out only to the machine running the server.
+// Behind a proxy every request looks local, so on the internet only the ?key= link works.
 app.get('/api/host/claim', (req, res) => {
-  if (!isLoopback(req.socket.remoteAddress) || !hostHeaderOk(req.headers.host)) {
+  if (PUBLIC_URL || !isLoopback(req.socket.remoteAddress) || !hostHeaderOk(req.headers.host)) {
     res.status(403).json({ error: 'Доступ ведущего возможен только с компьютера, на котором запущен сервер' });
     return;
   }
@@ -203,7 +207,8 @@ app.get('/media/:pkgId/:mediaId', (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; media-src 'self'; sandbox");
   // `root` keeps the dotfile check relative to the media folder (the install path itself may contain dot-folders).
-  res.sendFile(path.basename(m.file), { root: path.join(store.packageDir(p.id), 'media'), maxAge: '1d', dotfiles: 'deny' });
+  // A media URL never changes content: the package id is new on every upload.
+  res.sendFile(path.basename(m.file), { root: path.join(store.packageDir(p.id), 'media'), maxAge: '1y', immutable: true, dotfiles: 'deny' });
 });
 
 if (fs.existsSync(CLIENT_DIR)) {
@@ -302,6 +307,15 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('player:preload', (data: { key?: unknown; done?: unknown; total?: unknown }) => {
+    if (socket.data.role !== 'player') return;
+    try {
+      game.setPreload(socket.data.playerId, data?.key, data?.done, data?.total);
+    } catch {
+      /* malformed progress report — ignore */
+    }
+  });
+
   socket.on('player:leave', (_d, cb) => {
     detach(socket);
     safeAck(cb)({ ok: true });
@@ -345,14 +359,19 @@ process.on('SIGTERM', shutdown);
 server.listen(PORT, BIND, async () => {
   const info = await lanInfo();
   const line = '─'.repeat(60);
-  console.log(`\n${line}\n  СИ-Игра (LAN) запущена\n${line}`);
-  console.log(`  Ведущий:  http://localhost:${PORT}/host`);
-  if (info.addresses.length === 0) {
-    console.log('  ⚠ Не найден IPv4-адрес в локальной сети. Подключитесь к Wi-Fi.');
+  console.log(`\n${line}\n  СИ-Игра запущена\n${line}`);
+  const main = info.addresses[0];
+  if (PUBLIC_URL) {
+    console.log(`  Ведущий:  ${PUBLIC_URL.origin}/host?key=${hostToken}   (держите в секрете)`);
+    console.log(`  Игроки:   ${main.url}`);
+    console.log(`  Сервер слушает ${BIND}:${PORT} — снаружи доступен только через HTTPS-прокси\n`);
   } else {
+    console.log(`  Ведущий:  http://localhost:${PORT}/host`);
+    if (!main) console.log('  ⚠ Не найден IPv4-адрес в локальной сети. Подключитесь к Wi-Fi.');
     for (const a of info.addresses) console.log(`  Игроки:   ${a.url}   (${a.iface})`);
-    const main = info.addresses[0];
-    console.log(`\n  Ведущий с другого устройства (держите в секрете):\n  ${main.url}host?key=${hostToken}\n`);
+    if (main) console.log(`\n  Ведущий с другого устройства (держите в секрете):\n  ${main.url}host?key=${hostToken}\n`);
+  }
+  if (main) {
     console.log('  QR-код для игроков:');
     console.log(await QRCode.toString(main.url, { type: 'terminal', small: true }));
   }

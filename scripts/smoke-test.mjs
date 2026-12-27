@@ -25,10 +25,10 @@ const ok = (cond, msg) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function startServer() {
+function startServer(extraEnv = {}) {
   return new Promise((resolve, reject) => {
     server = spawn(process.execPath, [path.join(ROOT, 'dist-server/server/index.js')], {
-      env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, FALSE_START_MS: '3000', TIMER_SCALE: '0.2' },
+      env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, FALSE_START_MS: '3000', TIMER_SCALE: '0.2', ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -165,6 +165,24 @@ with zipfile.ZipFile(d + '/xxe.siq', 'w') as z:
     }),
   );
   const pq = pkg.rounds[0].themes[target.t].questions[target.q];
+
+  console.log('\n[Предзагрузка раунда]');
+  const toUrls = (items) => items.filter((it) => it.mediaId && !it.missing).map((it) => `/media/${pkg.id}/${it.mediaId}`);
+  const roundQs = pkg.rounds[0].themes.flatMap((th) => th.questions);
+  const expected = new Set(toUrls(roundQs.flatMap((qq) => [...qq.question, ...(qq.options ?? []).flatMap((o) => o.content)])));
+  const answerOnly = toUrls(roundQs.flatMap((qq) => qq.answer)).filter((u) => !expected.has(u));
+  const pre = players[0].view.preload;
+  ok(pre?.key === `${pkg.id}:0`, 'игрок получает ключ предзагрузки текущего раунда');
+  ok(pre?.urls.length === expected.size && pre.urls.every((u) => expected.has(u)), `список = медиа вопросов раунда (${expected.size})`);
+  ok(!answerOnly.some((u) => pre?.urls.includes(u)), `медиа ответов не предзагружаются (${answerOnly.length})`);
+  players[0].socket.emit('player:preload', { key: pre?.key, done: 3, total: 7 });
+  players[1].socket.emit('player:preload', { key: 'stale:9', done: 7, total: 7 });
+  await sleep(100);
+  const progressOf = (id) => host.view.players.find((p) => p.id === id)?.preload;
+  ok(progressOf(players[0].id)?.done === 3 && progressOf(players[0].id)?.total === 7, 'ведущий видит прогресс загрузки игрока');
+  ok(progressOf(players[1].id) === undefined, 'прогресс с устаревшим ключом игнорируется');
+  ok(players[0].view.players.every((p) => p.preload === undefined), 'игроки не видят прогресс других');
+
   await host.host({ type: 'selectQuestion', theme: target.t, question: target.q });
   await sleep(100);
   const pv = JSON.stringify(players[1].view);
@@ -553,6 +571,23 @@ with zipfile.ZipFile(d + '/xxe.siq', 'w') as z:
   }
 
   for (const c of [host2, ...ps]) c.close();
+
+  console.log('\n[Интернет-режим (PUBLIC_URL)]');
+  await stopServer();
+  const PUBLIC = 'https://game.example.com';
+  await startServer({ PUBLIC_URL: PUBLIC });
+  const pClaim = await fetch(`${BASE}/api/host/claim`, { headers: { host: 'localhost' } });
+  ok(pClaim.status === 403, 'ключ ведущего не выдаётся даже с localhost (за прокси все запросы с localhost)');
+  const pInfo = await fetch(`${BASE}/api/info`).then((r) => r.json());
+  ok(pInfo.addresses.length === 1 && pInfo.addresses[0].url === PUBLIC + '/', 'QR и ссылка для игроков ведут на PUBLIC_URL');
+  if (lanIp) {
+    const r = await fetch(`http://${lanIp}:${PORT}/api/info`).catch(() => null);
+    ok(r === null, `порт не слушает внешний адрес ${lanIp} (только 127.0.0.1)`);
+  }
+  if (mediaUrl) {
+    const r = await fetch(BASE + mediaUrl);
+    ok(/immutable/.test(r.headers.get('cache-control') ?? ''), 'медиа отдаются с вечным кэшем (immutable)');
+  }
 }
 
 main()

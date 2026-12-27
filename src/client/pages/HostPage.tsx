@@ -17,6 +17,7 @@ import {
   roundTitle,
 } from '../components/common';
 import { QuestionDisplay } from '../components/QuestionDisplay';
+import { usePreload } from '../preload';
 import { emitAck, hostAction, useGameSocket } from '../socket';
 import { unlockAudio } from '../sound';
 
@@ -102,8 +103,9 @@ export function HostPage() {
         r = await emitAck(s, 'host:auth', { token: t });
       }
     }
-    setAuthError(r.ok ? '' : 'Ключ ведущего не подошёл. Откройте страницу ведущего на компьютере, где запущен сервер.');
+    setAuthError(r.ok ? '' : 'Ключ ведущего не подошёл. Откройте ссылку ведущего с ключом из консоли сервера.');
   }, !!token);
+  usePreload(view, connected);
 
   const act: Act = useCallback(
     async (a) => {
@@ -124,8 +126,8 @@ export function HostPage() {
           <div className="text-5xl">🔒</div>
           <div className="mt-4 text-2xl font-black">Нет доступа ведущего</div>
           <p className="mt-3 text-slate-300">
-            Панель ведущего открывается на компьютере, где запущен сервер: <b>http://localhost:3000</b>. С другого устройства используйте
-            ссылку с ключом из консоли сервера.
+            Откройте ссылку ведущего с ключом (<b>/host?key=…</b>) из консоли сервера. В локальной сети на компьютере с сервером
+            достаточно <b>http://localhost:3000</b>.
           </p>
           <a href="/" className="mt-6 inline-block text-violet-300 underline">
             Войти как игрок
@@ -221,7 +223,7 @@ function Lobby({ view, act, token }: { view: GameView; act: Act; token: string }
         </div>
         <section className="glass flex flex-col gap-5 rounded-3xl p-6">
           <h2 className="text-xl font-black">2. Подключение игроков</h2>
-          <div className="text-sm text-slate-400">Отсканируйте QR-код телефоном (в той же сети Wi-Fi) или откройте адрес в браузере.</div>
+          <div className="text-sm text-slate-400">Отсканируйте QR-код телефоном или отправьте игрокам ссылку.</div>
           <JoinQr />
           <PlayersPanel view={view} act={act} />
         </section>
@@ -381,6 +383,14 @@ function PlayerRow({
           {p.name}
           {blocked && <span className="ml-1 text-xs text-rose-300">(ответил)</span>}
         </span>
+        {p.preload && p.preload.total > 0 && (
+          <span
+            className={cx('shrink-0 text-xs tabular-nums', p.preload.done >= p.preload.total ? 'text-emerald-300' : 'text-amber-300')}
+            title="Медиа раунда загружены на устройство игрока"
+          >
+            {p.preload.done >= p.preload.total ? '✓ медиа' : `⬇ ${p.preload.done}/${p.preload.total}`}
+          </span>
+        )}
         {editing ? (
           <form
             onSubmit={(e) => {

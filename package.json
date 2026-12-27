@@ -11,7 +11,7 @@
     "dev:server": "tsx watch src/server/index.ts",
     "dev:client": "vite",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.json --noEmit",
-    "test": "node scripts/smoke-test.mjs"
+    "test": "node scripts/sw-test.mjs && node scripts/smoke-test.mjs"
   },
   "engines": {
     "node": ">=20"
